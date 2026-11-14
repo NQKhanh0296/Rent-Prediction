@@ -1,0 +1,52 @@
+# Môi trường ảo & cấu hình cục bộ
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.*
+
+# Python cache & build
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Dữ liệu thô và dữ liệu trung gian (nặng, sinh lại được từ crawler/clean)
+data/raw/*
+!data/raw/.gitkeep
+data/interim/*
+!data/interim/.gitkeep
+
+# IDE & Hệ điều hành
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# File tạm LaTeX / Beamer trong report/
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+*.lof
+*.lot
+*.nav
+*.snm
+*.vrb
+

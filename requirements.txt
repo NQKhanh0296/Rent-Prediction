@@ -1,0 +1,30 @@
+# --- Thu thập dữ liệu (Crawling) ---
+requests
+beautifulsoup4
+lxml
+tqdm
+# playwright          # Bỏ comment nếu trang nguồn render bằng JavaScript (sau đó chạy: playwright install)
+
+# --- Xử lý dữ liệu (Data Processing) ---
+pandas
+numpy
+Unidecode
+
+# --- Trực quan hóa (Visualization) ---
+matplotlib
+seaborn
+plotly
+
+# --- Học máy & Lưu mô hình (ML & Serialization) ---
+scikit-learn
+joblib
+# xgboost             # Tùy chọn: dùng để so sánh thêm ở tuần 2
+# lightgbm            # Tùy chọn: dùng để so sánh thêm ở tuần 2
+
+# --- Demo Web App ---
+streamlit
+
+# --- Thử nghiệm Notebook (VS Code / Jupyter) ---
+ipykernel
+jupyter
+
