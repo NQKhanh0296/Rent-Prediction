@@ -8,6 +8,8 @@ import sys
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 import seaborn as sns
+from numpy.typing import ArrayLike
+from sklearn.metrics import (mean_absolute_error, mean_absolute_percentage_error, r2_score, root_mean_squared_error)
 
 # Allow running both as `python src/utils.py` and `python -m src.utils`.
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
@@ -39,6 +41,15 @@ def save_figure(
     fig.savefig(output_path, dpi=dpi, bbox_inches="tight", facecolor="white")
     return output_path
 
+def regression_metrics(y_true: ArrayLike, y_pred: ArrayLike) -> dict[str, float]:
+    """Compute standard regression metrics, including MAE, RMSE, MAPE, R2"""
+    return{
+        "MAE": float(mean_absolute_error(y_true, y_pred)),
+        "RMSE": float(root_mean_squared_error(y_true, y_pred)),
+        # MAPE is returned to %
+        "MAPE": float(mean_absolute_percentage_error(y_true, y_pred) * 100.0),
+        "R2": float(r2_score(y_true, y_pred)),
+    }
 
 if __name__ == "__main__":
     config.ensure_dirs()

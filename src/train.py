@@ -11,6 +11,8 @@ import sys
 import pandas as pd
 
 from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -64,6 +66,18 @@ def split_data(
 
     return X_train, X_test, y_train, y_test
 
+def build_preprocessor():
+    """Build ColumnTransformer for numeric, categorical and binary features"""
+    return ColumnTransformer(
+        transformers=[
+            ("num", StandardScaler(), config.NUMERIC_FEATURES),
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), config.CATEGORICAL_FEATURES),
+            ("bin", "passthrough", config.BINARY_FEATURES),
+        ],
+        remainder="drop",
+    )
+    
+
 
 def main() -> None:
     X, y = load_data()
@@ -73,6 +87,10 @@ def main() -> None:
     logger.info("Target summary: mean = %.2f, median = %.2f, min = %.2f, max = %.2f", y.mean(), y.median(), y.min(), y.max())
 
     X_train, X_test, y_train, y_test = split_data(X, y)
+
+    preprocessor = build_preprocessor()
+    X_train_t = preprocessor.fit_transform(X_train)
+    logger.info("Transformed train set: %s", X_train_t.shape)
 
 if __name__ == "__main__":
     main()
