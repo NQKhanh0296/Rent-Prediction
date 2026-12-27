@@ -120,6 +120,20 @@ AMENITY_KEYWORDS: dict[str, str] = {
     "ban_cong": r"\b(ban cong|lo gia|logia)\b",
 }
 
+# ---------------------------------------------------------------------------
+# Modeling columns (shared by train.py, evaluate.py and the Streamlit app)
+# Excluded on purpose:
+#   - price_vnd, price_per_m2 : derived from the target -> target leakage
+#   - is_urban                : fully determined by district -> redundant
+#   - amenity_count           : sum of the 10 amenity flags -> redundant
+#   - url, listing_id, raw text and date columns : identifiers / unstructured
+# ---------------------------------------------------------------------------
+TARGET_COL: str = "price_million"
+NUMERIC_FEATURES: list[str] = ["area_m2"]
+CATEGORICAL_FEATURES: list[str] = ["district"]
+BINARY_FEATURES: list[str] = list(AMENITY_KEYWORDS.keys())
+FEATURE_COLS: list[str] = NUMERIC_FEATURES + CATEGORICAL_FEATURES + BINARY_FEATURES
+
 
 def ensure_dirs() -> None:
     """Create standard project output directories if they do not exist."""
