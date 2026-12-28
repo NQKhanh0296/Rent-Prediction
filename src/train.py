@@ -19,6 +19,7 @@ from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.utils.validation import check_is_fitted
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.pipeline import Pipeline
+from sklearn.ensemble import RandomForestRegressor
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -126,6 +127,24 @@ def build_models() -> dict[str, object]:
         cv=inner_cv,
         scoring="neg_mean_absolute_error"
     )
+
+    rf_pipe = Pipeline([
+        ("prep", build_preprocessor()),
+        ("model", RandomForestRegressor(random_state=config.RANDOM_STATE)),
+    ])
+
+    rf_search = GridSearchCV(
+        rf_pipe,
+        param_grid={
+            "model__n_estimators": [100, 200],
+            "model__max_depth": [6, 10, 15, None],
+            "model__min_samples_leaf": [1, 2, 5],
+        },
+        cv=inner_cv,
+        scoring="neg_mean_absolute_error",
+        n_jobs=-1,
+    )
+
     return {
         "Baseline (Global Median)": DummyRegressor(strategy="median"),
         "Baseline (District Median)": DistrictMedianRegressor(),
@@ -135,6 +154,7 @@ def build_models() -> dict[str, object]:
         ]),
         "Ridge": ridge_search,
         "Lasso": lasso_search,
+        "Random Forest": rf_search,
     }
 
 def build_log_target_models() -> dict[str, object]:
