@@ -9,16 +9,21 @@ from pathlib import Path
 import sys
 
 import pandas as pd
+import numpy as np
 
 from sklearn.model_selection import train_test_split
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.dummy import DummyRegressor
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.utils.validation import check_is_fitted
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import config
+from src.utils import regression_metrics
 
 logging.basicConfig(
     level=logging.INFO,
@@ -76,8 +81,30 @@ def build_preprocessor():
         ],
         remainder="drop",
     )
-    
 
+class DistrictMedianRegressor(RegressorMixin, BaseEstimator):
+    """Baseline regressor that predicts the median price of each district"""
+    def __init__(self, district_col: str = "district") -> None:
+        self.district_col = district_col
+
+    def fit(self, X: pd.DataFrame, y:pd.Series | np.ndarray) -> DistrictMedianRegressor:
+        y_series = pd.Series(y).reset_index(drop=True)
+        districts = X[self.district_col].reset_index(drop=True)
+        self.global_median_: float = float(y_series.median())
+        self.district_medians_: dict[str, float] = (y_series.groupby(districts).median().to_dict())
+        return self
+    
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        check_is_fitted(self)
+        preds = (X[self.district_col].map(self.district_medians_).fillna(self.global_median_))
+        return preds.to_numpy(dtype=float)
+
+def build_models() -> dict[str, object]:
+    """Build dict of baseline and regression models to compare"""
+    return {
+        "Baseline (Global Median)": DummyRegressor(strategy="median"),
+        "Baseline (District Median)": DistrictMedianRegressor(),
+    }
 
 def main() -> None:
     X, y = load_data()
@@ -91,6 +118,26 @@ def main() -> None:
     preprocessor = build_preprocessor()
     X_train_t = preprocessor.fit_transform(X_train)
     logger.info("Transformed train set: %s", X_train_t.shape)
+
+    models = build_models()
+    baseline = models["Baseline (Global Median)"]
+    baseline.fit(X_train, y_train)
+    y_pred = baseline.predict(X_train)
+
+    logger.info(
+        "Baseline (Global Median): predicted constant = %.3f (train median = %.3f)", y_pred[0], y_train.median(),
+    )
+
+    logger.info("Train sanity metrics: %s", regression_metrics(y_train, y_pred))
+
+    district_baseline = models["Baseline (District Median)"]
+    district_baseline.fit(X_train, y_train)
+    y_pred_district = district_baseline.predict(X_train)
+
+    logger.info("Baseline (District Median) train sanity metrics: %s", regression_metrics(y_train, y_pred_district))
+
+    unseen_sample = pd.DataFrame({"district": ["Quận chưa từng thấy"]})
+    logger.info("Unseen district fallback prediction = %.3f (expected %.3f)", district_baseline.predict(unseen_sample)[0], y_train.median(),)
 
 if __name__ == "__main__":
     main()
