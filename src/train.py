@@ -11,12 +11,14 @@ import sys
 import pandas as pd
 import numpy as np
 
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, KFold
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.dummy import DummyRegressor
-from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.utils.validation import check_is_fitted
+from sklearn.linear_model import LinearRegression
+from sklearn.pipeline import Pipeline
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -104,40 +106,56 @@ def build_models() -> dict[str, object]:
     return {
         "Baseline (Global Median)": DummyRegressor(strategy="median"),
         "Baseline (District Median)": DistrictMedianRegressor(),
+        "Linear Regression": Pipeline([
+            ("prep", build_preprocessor()),
+            ("model", LinearRegression()),
+        ]),
     }
 
+def cross_validate_models(
+    models: dict[str, object],
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    n_splits: int = config.CV_FOLDS,
+    random_state: int = config.RANDOM_STATE,
+) -> pd.DataFrame:
+    """Run K-Fold CV for each model and return mean/std metrics"""
+    cv = KFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+    rows: list[dict[str, object]] = []
+
+    for name, model in models.items():
+        fold_scores: list[dict[str, float]] = []
+        for train_idx, val_idx in cv.split(X_train):
+            X_tr, X_val = X_train.iloc[train_idx], X_train.iloc[val_idx]
+            y_tr, y_val = y_train.iloc[train_idx], y_train.iloc[val_idx]
+
+            fitted = clone(model)
+            fitted.fit(X_tr, y_tr)
+            y_pred = fitted.predict(X_val)
+            fold_scores.append(regression_metrics(y_val, y_pred))
+        
+        scores_df = pd.DataFrame(fold_scores)
+        row: dict[str, object] = {"model": name}
+        for metric in ("MAE", "RMSE", "MAPE", "R2"):
+            row[f"{metric}_mean"] = float(scores_df[metric].mean())
+            row[f"{metric}_std"] = float(scores_df[metric].std(ddof=0))
+        rows.append(row)
+
+    return pd.DataFrame(rows).sort_values("MAE_mean").reset_index(drop=True)
+    
 def main() -> None:
+    config.ensure_dirs()
+
     X, y = load_data()
-
-    logger.info("Feature columns: %s", list(X.columns))
-    logger.info("Missing values in X: %d, in y: %d", X.isna().sum().sum(), y.isna().sum())
-    logger.info("Target summary: mean = %.2f, median = %.2f, min = %.2f, max = %.2f", y.mean(), y.median(), y.min(), y.max())
-
     X_train, X_test, y_train, y_test = split_data(X, y)
 
-    preprocessor = build_preprocessor()
-    X_train_t = preprocessor.fit_transform(X_train)
-    logger.info("Transformed train set: %s", X_train_t.shape)
-
     models = build_models()
-    baseline = models["Baseline (Global Median)"]
-    baseline.fit(X_train, y_train)
-    y_pred = baseline.predict(X_train)
+    cv_results = cross_validate_models(models, X_train, y_train)
 
-    logger.info(
-        "Baseline (Global Median): predicted constant = %.3f (train median = %.3f)", y_pred[0], y_train.median(),
-    )
-
-    logger.info("Train sanity metrics: %s", regression_metrics(y_train, y_pred))
-
-    district_baseline = models["Baseline (District Median)"]
-    district_baseline.fit(X_train, y_train)
-    y_pred_district = district_baseline.predict(X_train)
-
-    logger.info("Baseline (District Median) train sanity metrics: %s", regression_metrics(y_train, y_pred_district))
-
-    unseen_sample = pd.DataFrame({"district": ["Quận chưa từng thấy"]})
-    logger.info("Unseen district fallback prediction = %.3f (expected %.3f)", district_baseline.predict(unseen_sample)[0], y_train.median(),)
+    output_path = config.TABLES_DIR / "cv_results.csv"
+    cv_results.to_csv(output_path, index=False, encoding="utf-8-sig")
+    logger.info("5-fold CV results saved to %s", output_path.name)
+    logger.info("5-fold CV results:\n%s", cv_results.to_string(index=False))
 
 if __name__ == "__main__":
     main()
