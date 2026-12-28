@@ -11,13 +11,13 @@ import sys
 import pandas as pd
 import numpy as np
 
-from sklearn.model_selection import train_test_split, KFold
-from sklearn.compose import ColumnTransformer
+from sklearn.model_selection import train_test_split, KFold, GridSearchCV
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.dummy import DummyRegressor
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.utils.validation import check_is_fitted
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.pipeline import Pipeline
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
@@ -103,6 +103,29 @@ class DistrictMedianRegressor(RegressorMixin, BaseEstimator):
 
 def build_models() -> dict[str, object]:
     """Build dict of baseline and regression models to compare"""
+    inner_cv = KFold(n_splits=config.CV_FOLDS, shuffle=True, random_state=config.RANDOM_STATE)
+
+    ridge_pipe = Pipeline([
+        ("prep", build_preprocessor()),
+        ("model", Ridge()),
+    ])
+    ridge_search = GridSearchCV(
+        ridge_pipe,
+        param_grid={"model__alpha": [0.01, 0.1, 1.0, 10.0, 50.0, 100.0]},
+        cv=inner_cv,
+        scoring="neg_mean_absolute_error"
+    )
+
+    lasso_pipe = Pipeline([
+        ("prep", build_preprocessor()),
+        ("model", Lasso(max_iter=10_000, random_state=config.RANDOM_STATE)),
+    ])
+    lasso_search = GridSearchCV(
+        lasso_pipe,
+        param_grid={"model__alpha": [0.0001, 0.001, 0.005, 0.01, 0.05, 0.1, 1.0]},
+        cv=inner_cv,
+        scoring="neg_mean_absolute_error"
+    )
     return {
         "Baseline (Global Median)": DummyRegressor(strategy="median"),
         "Baseline (District Median)": DistrictMedianRegressor(),
@@ -110,6 +133,61 @@ def build_models() -> dict[str, object]:
             ("prep", build_preprocessor()),
             ("model", LinearRegression()),
         ]),
+        "Ridge": ridge_search,
+        "Lasso": lasso_search,
+    }
+
+def build_log_target_models() -> dict[str, object]:
+    """Build log(price) variants of linear models to compare target transforms"""
+    inner_cv = KFold(n_splits=config.CV_FOLDS, shuffle=True, random_state=config.RANDOM_STATE)
+
+    lr_log = TransformedTargetRegressor(
+        regressor=Pipeline([
+            ("prep", build_preprocessor()),
+            ("model", LinearRegression()),
+        ]),
+        func=np.log,
+        inverse_func=np.exp,
+    )
+
+    ridge_log_base = TransformedTargetRegressor(
+        regressor=Pipeline([
+            ("prep", build_preprocessor()),
+            ("model", Ridge()),
+        ]),
+        func=np.log,
+        inverse_func=np.exp,
+    )
+    
+    ridge_log_search = GridSearchCV(
+        ridge_log_base,
+        param_grid={
+            "regressor__model__alpha": [0.01, 0.1, 1.0, 10.0, 50.0, 100.0],
+        },
+        cv=inner_cv,
+        scoring="neg_mean_absolute_error",
+    )
+
+    lasso_log_base = TransformedTargetRegressor(
+        regressor=Pipeline([
+            ("prep", build_preprocessor()),
+            ("model", Lasso(max_iter=10_000, random_state=config.RANDOM_STATE)),
+        ]),
+        func=np.log,
+        inverse_func=np.exp,
+    )
+
+    lasso_log_search = GridSearchCV(
+        lasso_log_base,
+        param_grid={"regressor__model__alpha": [0.0001, 0.001, 0.005, 0.01, 0.05, 0.1, 1.0]},
+        cv=inner_cv,
+        scoring="neg_mean_absolute_error"
+    )
+
+    return {
+        "Linear Regression (log)": lr_log,
+        "Ridge (log)": ridge_log_search,
+        "Lasso (log)": lasso_log_search,
     }
 
 def cross_validate_models(
@@ -125,15 +203,21 @@ def cross_validate_models(
 
     for name, model in models.items():
         fold_scores: list[dict[str, float]] = []
+        best_params_list: list[dict[str, object]] = []
         for train_idx, val_idx in cv.split(X_train):
             X_tr, X_val = X_train.iloc[train_idx], X_train.iloc[val_idx]
             y_tr, y_val = y_train.iloc[train_idx], y_train.iloc[val_idx]
 
             fitted = clone(model)
             fitted.fit(X_tr, y_tr)
+            if isinstance(fitted, GridSearchCV):
+                best_params_list.append(fitted.best_params_)
             y_pred = fitted.predict(X_val)
             fold_scores.append(regression_metrics(y_val, y_pred))
         
+        if best_params_list:
+            logger.info("%s best params per fold: %s", name, best_params_list)
+
         scores_df = pd.DataFrame(fold_scores)
         row: dict[str, object] = {"model": name}
         for metric in ("MAE", "RMSE", "MAPE", "R2"):
@@ -156,6 +240,23 @@ def main() -> None:
     cv_results.to_csv(output_path, index=False, encoding="utf-8-sig")
     logger.info("5-fold CV results saved to %s", output_path.name)
     logger.info("5-fold CV results:\n%s", cv_results.to_string(index=False))
+
+    log_models = build_log_target_models()
+    log_cv_results = cross_validate_models(log_models, X_train, y_train)
+
+    linear_raw = cv_results[cv_results["model"].isin(["Linear Regression", "Ridge", "Lasso"])]
+    target_compare = (
+        pd.concat([linear_raw, log_cv_results], ignore_index=True)
+        .sort_values("MAE_mean")
+        .reset_index(drop=True)
+    )
+
+    log_output_path = config.TABLES_DIR / "log_target_cv.csv"
+    target_compare.to_csv(log_output_path, index=False, encoding="utf-8-sig")
+
+    logger.info("Raw vs log(price) CV save to %s", log_output_path.name)
+    logger.info("Raw vs log(price) CV results:\n%s", target_compare.to_string(index=False))
+
 
 if __name__ == "__main__":
     main()
