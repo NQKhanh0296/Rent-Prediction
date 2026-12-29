@@ -77,10 +77,10 @@ def run_ablation(
     X_test: pd.DataFrame,
     y_test: pd.Series,
 ) -> pd.DataFrame:
-    """"Compare ML models with vs without the 10 amenity features"""
+    """Compare ML models with vs without the 10 amenity features."""
     models_no_am = {
         name: model
-        for name, model in build_models(include_amentities=False).items()
+        for name, model in build_models(include_amenities=False).items()
         if not name.startswith("Baseline")
     }
     no_am_df, _ = evaluate_on_test(models_no_am, X_train, y_train, X_test, y_test)
@@ -94,6 +94,62 @@ def run_ablation(
     ablation_df["R2_gain"] = ablation_df["R2_full"] - ablation_df["R2_no_amenities"]
         
     return ablation_df.sort_values("MAE_full").reset_index(drop=True)
+
+def plot_learning_curve(
+    estimator: object,
+    model_name: str,
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    filename: str = "eval_01_learning_curve.png"
+) -> Path:
+    """Compute and plot 5-fold CV learning curve (Train vs Validation MAE)."""
+    cv = KFold(n_splits=config.CV_FOLDS, shuffle=True, random_state=config.RANDOM_STATE)
+
+    train_sizes = np.linspace(0.1, 1.0, 8)
+
+    sizes, train_scores, val_scores = learning_curve(
+        clone(estimator), X_train, y_train, train_sizes=train_sizes, cv=cv, scoring="neg_mean_absolute_error", n_jobs=-1,
+    )
+
+    train_mae_mean = -train_scores.mean(axis=1)
+    train_mae_std = train_scores.std(axis=1)
+    val_mae_mean = -val_scores.mean(axis=1)
+    val_mae_std = val_scores.std(axis=1)
+
+    logger.info(
+        "Learning curve (%s): n=%d -> train=%.3f, val=%.3f | n=%d -> train=%.3f, val=%.3f", model_name, sizes[0], train_mae_mean[0], val_mae_mean[0], sizes[-1], train_mae_mean[-1], val_mae_mean[-1],
+    )
+
+    setup_plot_style()
+    fig, ax = plt.subplots(figsize=(8, 5))
+
+    ax.plot(sizes, train_mae_mean, "o-", label="Train MAE", linewidth=2)
+    ax.fill_between(
+        sizes,
+        train_mae_mean - train_mae_std,
+        train_mae_mean + train_mae_std,
+        alpha=0.15,
+    )
+
+    ax.plot(sizes, val_mae_mean, "s-", label="Validation MAE (5-fold CV)", linewidth=2)
+    ax.fill_between(
+        sizes,
+        val_mae_mean - val_mae_std,
+        val_mae_mean + val_mae_std,
+        alpha=0.15,
+    )
+
+    ax.set_title(f"Learning Curve - {model_name}", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Số mẫu huấn luyện")
+    ax.set_ylabel("MAE (triệu đồng/tháng)")
+    ax.legend(loc="best")
+    ax.grid(True, alpha=0.3)
+
+    output_path = save_figure(fig, filename)
+    plt.close(fig)
+    logger.info("Learning curve saved to %s", output_path.name)
+    return output_path
+    
     
 def main() -> None:
     config.ensure_dirs()
@@ -112,6 +168,15 @@ def main() -> None:
     ablation_df.to_csv(config.ABLATION_TABLE_FILE, index=False, encoding="utf-8-sig")
     logger.info("Ablation results saved to %s", config.ABLATION_TABLE_FILE.name)
     logger.info("Ablation:\n%s", ablation_df.to_string(index=False))
+
+    best_model_name = str(results_df.iloc[0]["model"])
+    best_fitted = fitted_models[best_model_name]
+    best_estimator = (
+        best_fitted.best_estimator_
+        if isinstance(best_fitted, GridSearchCV)
+        else best_fitted
+    )
+    plot_learning_curve(best_estimator, best_model_name, X_train, y_train)
     
 
 if __name__ == "__main__":
