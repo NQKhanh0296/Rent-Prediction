@@ -20,6 +20,8 @@ from sklearn.utils.validation import check_is_fitted
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.pipeline import Pipeline
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.svm import SVR
+from sklearn.neural_network import MLPRegressor
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -145,6 +147,39 @@ def build_models() -> dict[str, object]:
         n_jobs=-1,
     )
 
+    svr_pipe = Pipeline([
+        ("prep", build_preprocessor()),
+        ("model", SVR(kernel="rbf")),
+    ])
+
+    svr_search = GridSearchCV(
+        svr_pipe,
+        param_grid={
+            "model__C": [1.0, 10.0, 50.0],
+            "model__gamma": ["scale", 0.01, 0.1],
+            "model__epsilon": [0.05, 0.1, 0.2],
+        },
+        cv=inner_cv,
+        scoring="neg_mean_absolute_error",
+        n_jobs=-1,
+    )
+
+    mlp_pipe = Pipeline([
+        ("prep", build_preprocessor()),
+        ("model", MLPRegressor(max_iter=500, early_stopping=True, n_iter_no_change=15, random_state=config.RANDOM_STATE)),
+    ])
+
+    mlp_search = GridSearchCV(
+        mlp_pipe,
+        param_grid={
+            "model__hidden_layer_sizes": [(32, ), (64, ), (64, 32)],
+            "model__alpha": [0.001, 0.01, 0.1, 1.0],
+        },
+        cv=inner_cv,
+        scoring="neg_mean_absolute_error",
+        n_jobs=-1,
+    )
+
     return {
         "Baseline (Global Median)": DummyRegressor(strategy="median"),
         "Baseline (District Median)": DistrictMedianRegressor(),
@@ -155,6 +190,8 @@ def build_models() -> dict[str, object]:
         "Ridge": ridge_search,
         "Lasso": lasso_search,
         "Random Forest": rf_search,
+        "SVR": svr_search,
+        "MLPRegressor": mlp_search,
     }
 
 def build_log_target_models() -> dict[str, object]:
