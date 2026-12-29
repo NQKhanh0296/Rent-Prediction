@@ -76,16 +76,16 @@ def split_data(
 
     return X_train, X_test, y_train, y_test
 
-def build_preprocessor():
-    """Build ColumnTransformer for numeric, categorical and binary features"""
-    return ColumnTransformer(
-        transformers=[
-            ("num", StandardScaler(), config.NUMERIC_FEATURES),
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), config.CATEGORICAL_FEATURES),
-            ("bin", "passthrough", config.BINARY_FEATURES),
-        ],
-        remainder="drop",
-    )
+def build_preprocessor(include_amentities: bool = True) -> ColumnTransformer:
+    """Build ColumnTransformer for numeric, categorical and optional binary features"""
+    transformers=[
+        ("num", StandardScaler(), config.NUMERIC_FEATURES),
+        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), config.CATEGORICAL_FEATURES),
+    ]
+    if include_amentities:
+        transformers.append(("bin", "passthrough", config.BINARY_FEATURES))
+
+    return ColumnTransformer(transformers, remainder="drop")
 
 class DistrictMedianRegressor(RegressorMixin, BaseEstimator):
     """Baseline regressor that predicts the median price of each district"""
@@ -104,12 +104,12 @@ class DistrictMedianRegressor(RegressorMixin, BaseEstimator):
         preds = (X[self.district_col].map(self.district_medians_).fillna(self.global_median_))
         return preds.to_numpy(dtype=float)
 
-def build_models() -> dict[str, object]:
+def build_models(include_amentities: bool = True) -> dict[str, object]:
     """Build dict of baseline and regression models to compare"""
     inner_cv = KFold(n_splits=config.CV_FOLDS, shuffle=True, random_state=config.RANDOM_STATE)
 
     ridge_pipe = Pipeline([
-        ("prep", build_preprocessor()),
+        ("prep", build_preprocessor(include_amentities)),
         ("model", Ridge()),
     ])
     ridge_search = GridSearchCV(
@@ -120,7 +120,7 @@ def build_models() -> dict[str, object]:
     )
 
     lasso_pipe = Pipeline([
-        ("prep", build_preprocessor()),
+        ("prep", build_preprocessor(include_amentities)),
         ("model", Lasso(max_iter=10_000, random_state=config.RANDOM_STATE)),
     ])
     lasso_search = GridSearchCV(
@@ -131,7 +131,7 @@ def build_models() -> dict[str, object]:
     )
 
     rf_pipe = Pipeline([
-        ("prep", build_preprocessor()),
+        ("prep", build_preprocessor(include_amentities)),
         ("model", RandomForestRegressor(random_state=config.RANDOM_STATE)),
     ])
 
@@ -148,7 +148,7 @@ def build_models() -> dict[str, object]:
     )
 
     svr_pipe = Pipeline([
-        ("prep", build_preprocessor()),
+        ("prep", build_preprocessor(include_amentities)),
         ("model", SVR(kernel="rbf")),
     ])
 
@@ -165,7 +165,7 @@ def build_models() -> dict[str, object]:
     )
 
     mlp_pipe = Pipeline([
-        ("prep", build_preprocessor()),
+        ("prep", build_preprocessor(include_amentities)),
         ("model", MLPRegressor(max_iter=500, early_stopping=True, n_iter_no_change=15, random_state=config.RANDOM_STATE)),
     ])
 
@@ -184,7 +184,7 @@ def build_models() -> dict[str, object]:
         "Baseline (Global Median)": DummyRegressor(strategy="median"),
         "Baseline (District Median)": DistrictMedianRegressor(),
         "Linear Regression": Pipeline([
-            ("prep", build_preprocessor()),
+            ("prep", build_preprocessor(include_amentities)),
             ("model", LinearRegression()),
         ]),
         "Ridge": ridge_search,
