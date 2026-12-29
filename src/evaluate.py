@@ -149,8 +149,45 @@ def plot_learning_curve(
     plt.close(fig)
     logger.info("Learning curve saved to %s", output_path.name)
     return output_path
-    
-    
+
+def analyze_top_errors(
+    estimator: object,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    top_n: int = 20,
+    filename: str = "top20_errors.csv",
+) -> pd.DataFrame:
+    """Save and summarize the top N test listings with largest absolute errors."""
+    df_full = pd.read_csv(config.PROCESSED_DATA_FILE, encoding="utf-8-sig")
+    test_meta = df_full.loc[
+        X_test.index,
+        ["district", "area_m2", "amenity_count", "title", "description"],
+    ].copy()
+
+    y_pred = estimator.predict(X_test)
+    test_meta["price_million"] = y_test.to_numpy(dtype=float)
+    test_meta["pred_price"] = y_pred
+    test_meta["error"] = test_meta["pred_price"] - test_meta["price_million"]
+    test_meta["abs_error"] = test_meta["error"].abs()
+
+    for col in ("title", "description"):
+        test_meta[col] = test_meta[col].fillna("").astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
+
+    top_errors = test_meta.sort_values("abs_error", ascending=False).head(top_n).reset_index(drop=True)
+
+    output_path = config.TABLES_DIR / filename
+    top_errors.to_csv(output_path, index=False, encoding="utf-8-sig")
+    logger.info("Top %d errors saved to %s", top_n, output_path.name)
+
+    n_under = int((top_errors["error"] < 0).sum())
+    n_over = int((top_errors["error"] > 0).sum())
+    logger.info("Top %d error direction: %d under-predicted, %d over-predicted", top_n, n_under, n_over)
+
+    preview = top_errors[["district", "area_m2", "amenity_count", "price_million", "pred_price", "error", "abs_error"]].copy()
+    preview["title_short"] = top_errors["title"].str.slice(0, 40)
+    logger.info("Top %d worst predictions:\n%s", top_n, preview.to_string(index=False))
+    return top_errors
+
 def main() -> None:
     config.ensure_dirs()
     X, y = load_data()
@@ -178,6 +215,7 @@ def main() -> None:
     )
     plot_learning_curve(best_estimator, best_model_name, X_train, y_train)
     
+    analyze_top_errors(best_estimator, X_test, y_test)
 
 if __name__ == "__main__":
     main()
