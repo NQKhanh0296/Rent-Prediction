@@ -15,6 +15,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.base import clone
 from sklearn.model_selection import GridSearchCV, KFold, learning_curve
+from sklearn.inspection import permutation_importance
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -30,6 +31,21 @@ logging.basicConfig(
     datefmt="%H:%M:%S",
 )
 logger = logging.getLogger(__name__)
+
+FEATURE_LABELS: dict[str, str] = {
+    "area_m2": "Diện tích (m²)",
+    "district": "Quận / Huyện",
+    "khep_kin": "Khép kín",
+    "dieu_hoa": "Điều hòa",
+    "nong_lanh": "Nóng lạnh",
+    "gac_xep": "Gác xép",
+    "noi_that": "Nội thất",
+    "may_giat": "Máy giặt",
+    "khong_chung_chu": "Không chung chủ",
+    "gio_tu_do": "Giờ tự do",
+    "thang_may": "Thang máy",
+    "ban_cong": "Ban công",
+}
 
 def evaluate_on_test(
     models: dict[str, object],
@@ -188,6 +204,107 @@ def analyze_top_errors(
     logger.info("Top %d worst predictions:\n%s", top_n, preview.to_string(index=False))
     return top_errors
 
+def plot_permutation_importance(
+    estimator: object,
+    model_name: str,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    filename: str = "eval_02_permutation_importance.png"
+) -> pd.DataFrame:
+    """Compute and plot permutation important"""
+    result = permutation_importance(estimator, X_test, y_test, scoring="neg_mean_absolute_error", n_repeats=20, random_state=config.RANDOM_STATE, n_jobs=-1)
+
+    imp_df = pd.DataFrame({
+        "feature": X_test.columns,
+        "label": [FEATURE_LABELS.get(col, col) for col in X_test.columns],
+        "importance_mean": result.importances_mean,
+        "importance_std":result.importances_std,
+    }).sort_values("importance_mean", ascending=True).reset_index(drop=True)
+
+    logger.info(
+        "Permutation importance (%s, MAE increase in million VND):\n%s", model_name, 
+        imp_df.sort_values("importance_mean", ascending=False)[["feature", "importance_mean", "importance_std"]].to_string(index=False),
+    )
+
+    setup_plot_style()
+    fig, ax = plt.subplots(figsize=(8, 5.5))
+    ax.barh(
+        imp_df["label"],
+        imp_df["importance_mean"],
+        xerr=imp_df["importance_std"],
+        color="#2b6cb0",
+        alpha=0.85,
+        capsize=3,
+    )
+    
+    ax.axvline(0, color="gray", linestyle="--", linewidth=1)
+    ax.set_title(f"Permutation importance - {model_name} (Test set)", fontsize=13, fontweight="bold")
+    ax.set_xlabel("Mức tăng MAE khi xáo trộn đặc trưng (triệu đồng/tháng)")
+    ax.set_ylabel("")
+    ax.grid(True, axis="x", alpha=0.3)
+
+    output_path = save_figure(fig, filename)
+    plt.close(fig)
+    logger.info("Permutation importance saved to %s", output_path.name)
+    return imp_df
+
+def plot_lasso_coefficients(
+    lasso_fitted: object,
+    filename: str = "eval_03_lasso_coefficients.png",
+) -> pd.DataFrame:
+    """Extract and plot Lasso coefficients for area/amenitites and top districts"""
+    lasso_pipe = (
+        lasso_fitted.best_estimator_
+        if isinstance(lasso_fitted, GridSearchCV)
+        else lasso_fitted
+    )
+
+    raw_names = lasso_pipe.named_steps["prep"].get_feature_names_out()
+    coefs = lasso_pipe.named_steps["model"].coef_
+
+    coef_df = pd.DataFrame({"raw_feature": raw_names, "coef": coefs})
+    n_zero = int((coef_df["coef"] == 0).sum())
+    logger.info("Lasso coefficients: %d/%d features shrunk to exact 0", n_zero, len(coef_df))
+
+    core_mask = coef_df["raw_feature"].str.startswith(("num__", "bin__"))
+    core_df = coef_df[core_mask].copy()
+    core_df["key"] = core_df["raw_feature"].str.split("__", n=1).str[1]
+    core_df["label"] = core_df["key"].map(lambda k: FEATURE_LABELS.get(k, k))
+    core_df.loc[core_df["key"] == "area_m2", "label"] = "Diện tích (theo 1 std)"
+    core_df = core_df.sort_values("coef", ascending=True)
+
+    logger.info(
+        "Lasso core feature coefficients (million VND):\n%s",
+        core_df.sort_values("coef", ascending=False)[["key", "coef"]].to_string(index=False),
+    )
+
+    dist_df = coef_df[coef_df["raw_feature"].str.startswith("cat__district_")].copy()
+    dist_df["label"] = dist_df["raw_feature"].str.replace("cat__district_", "", regex=False)
+    dist_sorted = dist_df.sort_values("coef")
+    dist_top = pd.concat([dist_sorted.head(6), dist_sorted.tail(6)]).drop_duplicates().sort_values("coef")
+
+    setup_plot_style()
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5.5))
+
+    for ax, df_plot, title in [
+        (ax1, core_df, "Diện tích & 10 tiện ích"),
+        (ax2, dist_top, "Top quận/huyện tác động mạnh nhất"),
+    ]:
+        colors = ["#2b6cb0" if v >= 0 else "#c53030" for v in df_plot["coef"]]
+        ax.barh(df_plot["label"], df_plot["coef"], color=colors, alpha=0.85)
+        ax.axvline(0, color="gray", linestyle="--", linewidth=1)
+        ax.set_title(title, fontsize=12, fontweight="bold")
+        ax.set_xlabel("Hệ số Lasso (triệu đồng/tháng)")
+        ax.grid(True, axis="x", alpha=0.3)
+
+    fig.suptitle("Hệ số mô hình Lasso (giữ cố định các biến khác)", fontsize=13, fontweight="bold")
+    fig.tight_layout()
+
+    output_path = save_figure(fig, filename)
+    plt.close(fig)
+    logger.info("Lasso coefficients figure saved to %s", output_path.name)
+    return coef_df
+
 def main() -> None:
     config.ensure_dirs()
     X, y = load_data()
@@ -216,6 +333,9 @@ def main() -> None:
     plot_learning_curve(best_estimator, best_model_name, X_train, y_train)
     
     analyze_top_errors(best_estimator, X_test, y_test)
+
+    plot_permutation_importance(best_estimator, best_model_name, X_test, y_test)
+    plot_lasso_coefficients(lasso_fitted=fitted_models["Lasso"])
 
 if __name__ == "__main__":
     main()
