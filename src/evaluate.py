@@ -13,6 +13,7 @@ import sys
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import joblib
 from sklearn.base import clone
 from sklearn.model_selection import GridSearchCV, KFold, learning_curve
 from sklearn.inspection import permutation_importance
@@ -305,6 +306,73 @@ def plot_lasso_coefficients(
     logger.info("Lasso coefficients figure saved to %s", output_path.name)
     return coef_df
 
+def save_and_verify_best_model(
+    estimator: object,
+    model_name: str,
+    X_test: pd.DataFrame,
+    output_path: Path = config.BEST_MODEL_FILE
+) -> Path:
+    """Save the best fitted pipeline and verify reload predictions"""
+    joblib.dump(estimator, output_path)
+    size_kb = output_path.stat().st_size / 1024
+    logger.info("Save best model (%s) to %s (%.1f KB)", model_name, output_path.name, size_kb)
+
+    loaded = joblib.load(output_path)
+
+    orig_preds = estimator.predict(X_test)
+    loaded_preds = loaded.predict(X_test)
+    max_diff = float(np.max(np.abs(orig_preds - loaded_preds)))
+
+    if not np.allclose(orig_preds, loaded_preds):
+        raise ValueError(f"Loaded model differs from original. Max diff = {max_diff:.6f}")
+
+    logger.info("Reload check on X_test passed (max_diff=%.6f)", max_diff)
+
+    base_amenities = {col: 0 for col in config.BINARY_FEATURES}
+    samples = [
+        {
+            "area_m2": 25.0,
+            "district": "Cầu Giấy",
+            **base_amenities,
+            "khep_kin": 1,
+            "dieu_hoa": 1,
+            "nong_lanh": 1,
+            "noi_that": 1,
+        },
+        {
+            "area_m2": 25.0,
+            "district": "Cầu Giấy",
+            **base_amenities,
+            "khep_kin": 1,
+            "dieu_hoa": 1,
+            "nong_lanh": 1,
+            "noi_that": 1,
+            "thang_may": 1,
+        },
+        {
+            "area_m2": 20.0,
+            "district": "Sóc Sơn",  # unseen district in train -> tests handle_unknown="ignore"
+            **base_amenities,
+            "khep_kin": 1,
+            "dieu_hoa": 1,
+        },
+    ]
+
+    sample_df = pd.DataFrame(samples)[config.FEATURE_COLS]
+    sample_preds = loaded.predict(sample_df)
+
+    for row, pred in zip(samples, sample_preds):
+        logger.info(
+            "Sample prediction | %-10s | %4.1f m2 | thang_may=%d -> %.2f million VND/month",
+            row["district"],
+            row["area_m2"],
+            row["thang_may"],
+            pred,
+        )
+
+    return output_path
+
+
 def main() -> None:
     config.ensure_dirs()
     X, y = load_data()
@@ -336,6 +404,9 @@ def main() -> None:
 
     plot_permutation_importance(best_estimator, best_model_name, X_test, y_test)
     plot_lasso_coefficients(lasso_fitted=fitted_models["Lasso"])
+
+    save_and_verify_best_model(best_estimator, best_model_name, X_test)
+
 
 if __name__ == "__main__":
     main()
