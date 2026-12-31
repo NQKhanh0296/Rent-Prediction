@@ -134,6 +134,13 @@ CATEGORICAL_FEATURES: list[str] = ["district"]
 BINARY_FEATURES: list[str] = list(AMENITY_KEYWORDS.keys())
 FEATURE_COLS: list[str] = NUMERIC_FEATURES + CATEGORICAL_FEATURES + BINARY_FEATURES
 
+CLUSTER_FEATURES: list[str] = [
+    "price_million",
+    "area_m2",
+    "amenity_count",
+    "thang_may",
+    "is_urban",
+]
 
 def ensure_dirs() -> None:
     """Create standard project output directories if they do not exist."""
