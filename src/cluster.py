@@ -15,6 +15,7 @@ from sklearn.decomposition import PCA
 from sklearn.metrics import calinski_harabasz_score, davies_bouldin_score, silhouette_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+import joblib
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -45,6 +46,13 @@ CLUSTER_FEATURES_LABELS: dict[str, str] = {
 }
 
 CLUSTER_PALETTE: list[str] = ["#2b6cb0", "#dd6b20", "#2f855a", "#805ad5"]
+
+CLUSTER_NAMES: dict[int, str] = {
+    0: "Nội thành bình dân (phòng nhỏ)",
+    1: "Ngoại thành",
+    2: "Nội thành trung cấp (rộng, không thang máy)",
+    3: "Nội thành CCMN (có thang máy, đủ đồ)",
+}
 
 def load_cluster_data(path: Path = config.PROCESSED_DATA_FILE,) ->  tuple[pd.DataFrame, pd.DataFrame]:
     """
@@ -279,6 +287,49 @@ def plot_cluster_profiles(
     logger.info("Cluster profiles saved to %s", output_path.name)
     return output_path
 
+def summarize_clusters(
+    df: pd.DataFrame,
+    labels: pd.Series,
+    filename: str = "cluster_summary.csv",
+) -> pd.DataFrame:
+    """
+    Build and save a descriptive profile table for each cluster
+    """
+    clustered = df.copy()
+    clustered["cluster"] = labels.to_numpy()
+    total = len(clustered)
+
+    rows: list[dict[str, object]] = []
+    for cid, group in clustered.groupby("cluster", sort=True):
+        cid_int = int(cid)
+        top3 = ", ".join(
+            f"{district} ({cnt})" for district, cnt in group["district"].value_counts().head(3).items()
+        )
+
+        rows.append({
+            "cluster": cid_int,
+            "segment_name": CLUSTER_NAMES.get(cid_int, f"Cụm {cid_int}"),
+            "count": int(len(group)),
+            "pct": round(len(group)/total*100.0, 1),
+            "price_mean": round(float(group["price_million"].mean()), 2),
+            "price_median": round(float(group["price_million"].median()), 2),
+            "area_mean": round(float(group["area_m2"].mean()), 1),
+            "area_median": round(float(group["area_m2"].median()), 1),
+            "amenity_mean": round(float(group["amenity_count"].mean()), 2),
+            "thang_may_pct": round(float(group["thang_may"].mean()*100.0), 1),
+            "noi_that_pct": round(float(group["noi_that"].mean() * 100.0), 1),
+            "is_urban_pct": round(float(group["is_urban"].mean() * 100.0), 1),
+            "top3_districts": top3,
+        })
+
+    summary_df = pd.DataFrame(rows)
+
+    output_path = config.TABLES_DIR / filename
+    summary_df.to_csv(output_path, index=False, encoding="utf-8-sig")
+    logger.info("Cluster summary saved to %s", output_path.name)
+    logger.info("Cluster profiles summary:\n%s", summary_df.to_string(index=False))
+    return summary_df
+
 def main() -> None:
     """Run KMeans k-selection evaluation and profile plotting (steps 7.1-7.2)."""
     config.ensure_dirs()
@@ -308,6 +359,9 @@ def main() -> None:
     # Step 7.2: Fit final KMeans (ordered by mean price) and plot cluster profiles
     kmeans_pipe, labels = fit_final_kmeans(X, df, k=OPTIMAL_K)
     plot_cluster_profiles(df, labels, kmeans_pipe)
+
+    # Step 7.3: Summarize cluster profiles and save table
+    summarize_clusters(df, labels)
 
 
 if __name__ == "__main__":

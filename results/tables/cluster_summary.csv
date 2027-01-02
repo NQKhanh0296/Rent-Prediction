@@ -1,0 +1,5 @@
+﻿cluster,segment_name,count,pct,price_mean,price_median,area_mean,area_median,amenity_mean,thang_may_pct,noi_that_pct,is_urban_pct,top3_districts
+0,Nội thành bình dân (phòng nhỏ),1223,33.4,2.33,2.4,19.2,20.0,3.38,1.8,37.9,100.0,"Cầu Giấy (164), Hoàng Mai (142), Hai Bà Trưng (132)"
+1,Ngoại thành,398,10.9,2.83,3.0,25.3,25.0,4.56,37.7,58.0,0.0,"Thanh Trì (185), Hoài Đức (96), Thạch Thất (21)"
+2,"Nội thành trung cấp (rộng, không thang máy)",1069,29.2,3.7,3.6,29.2,28.0,4.48,0.1,63.1,100.0,"Cầu Giấy (165), Nam Từ Liêm (158), Thanh Xuân (122)"
+3,"Nội thành CCMN (có thang máy, đủ đồ)",970,26.5,4.14,4.0,26.4,25.0,6.12,100.0,80.5,100.0,"Nam Từ Liêm (203), Hà Đông (180), Bắc Từ Liêm (128)"
