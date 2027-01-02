@@ -330,6 +330,29 @@ def summarize_clusters(
     logger.info("Cluster profiles summary:\n%s", summary_df.to_string(index=False))
     return summary_df
 
+def save_kmeans(
+    pipe: Pipeline,
+    X: pd.DataFrame,
+    output_path: Path = config.KMEANS_MODEL_FILE,
+) -> Path:
+    """
+    Saved the fitted KMeans Pipeline
+    """
+    joblib.dump(pipe, output_path)
+    size_kb = output_path.stat().st_size/1024
+    logger.info("Saved KMeans pipeline to %s (%.1f KB)", output_path.name, size_kb)
+
+    loaded = joblib.load(output_path)
+
+    orig_labels = pipe.predict(X)
+    loaded_labels = loaded.predict(X)
+
+    if not np.array_equal(orig_labels, loaded_labels):
+        n_diff = int(np.sum(orig_labels != loaded_labels))
+        raise ValueError(f"Loaded KMeans labels differ on {n_diff}/{len(X)} rows")
+
+    return output_path
+
 def main() -> None:
     """Run KMeans k-selection evaluation and profile plotting (steps 7.1-7.2)."""
     config.ensure_dirs()
@@ -363,7 +386,8 @@ def main() -> None:
     # Step 7.3: Summarize cluster profiles and save table
     summarize_clusters(df, labels)
 
+    # Step 7.4: Save Kmeans pipeline
+    save_kmeans(kmeans_pipe, X)
 
 if __name__ == "__main__":
     main()
-
